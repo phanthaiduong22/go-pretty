@@ -1,0 +1,44 @@
+name: Verify regression
+on:
+  push:
+    branches: [verify/completed-tracker-eta]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          ref: c3efdd73cdb7d80838040325f5a6bcf172d69be1
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+        with:
+          go-version: stable
+          cache: false
+      - name: Check revision and formatting
+        run: |
+          go version
+          git log -1 --format='%H %an <%ae> %cn <%ce>'
+          test "$(git rev-parse HEAD)" = "c3efdd73cdb7d80838040325f5a6bcf172d69be1"
+          test "$(git rev-parse HEAD^)" = "5f794ce7696811ee764d0891d1a98a5d9414b1ff"
+          test -z "$(gofmt -l progress/tracker.go progress/tracker_test.go)"
+      - name: Reproduce on the original code with the new test
+        run: |
+          git restore --source=HEAD^ -- progress/tracker.go
+          if go test -count=1 -v -run '^TestTracker_ETA/finished_before_expected_duration$' ./progress > "$RUNNER_TEMP/before.log" 2>&1; then
+            cat "$RUNNER_TEMP/before.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          grep -F -- '--- FAIL: TestTracker_ETA/finished_before_expected_duration' "$RUNNER_TEMP/before.log"
+          git restore -- progress/tracker.go
+          git diff --exit-code
+      - name: Verify the fix
+        run: |
+          go test -count=1 -v -run '^TestTracker_ETA/finished_before_expected_duration$' ./progress
+          go vet ./progress
+      - name: Run the suite with the race detector
+        run: go test -race -count=1 ./...
