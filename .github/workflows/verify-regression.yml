@@ -1,0 +1,44 @@
+name: Verify regression
+on:
+  push:
+    branches: [verify/numeric-ansi]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          ref: ca85877eec49f75981b8964d47fa56e5eac9a8f0
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+        with:
+          go-version: stable
+          cache: false
+      - name: Check revision and formatting
+        run: |
+          go version
+          git log -1 --format='%H %an <%ae> %cn <%ce>'
+          test "$(git rev-parse HEAD)" = "ca85877eec49f75981b8964d47fa56e5eac9a8f0"
+          test "$(git rev-parse HEAD^)" = "3e12815097f16698df2138b388690647af13a6cb"
+          test -z "$(gofmt -l table/sort.go table/numeric_ansi_test.go)"
+      - name: Reproduce on the original code with the new test
+        run: |
+          git restore --source=HEAD^ -- table/sort.go
+          if go test -count=1 -v -run '^TestStyledNumberSort$' ./table > "$RUNNER_TEMP/before.log" 2>&1; then
+            cat "$RUNNER_TEMP/before.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          grep -F -- '--- FAIL: TestStyledNumberSort' "$RUNNER_TEMP/before.log"
+          git restore -- table/sort.go
+          git diff --exit-code
+      - name: Verify the fix
+        run: |
+          go test -count=1 -v -run '^TestStyledNumberSort$' ./table
+          go vet ./table
+      - name: Run the suite with the race detector
+        run: go test -race -count=1 ./...
